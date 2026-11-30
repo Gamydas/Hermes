@@ -135,7 +135,7 @@ ARCHITECTURE rtl OF wm8731demo IS
   -- COMPONENTS DECLARATION
   --------------------------------------------------------------------------
   
-  COMPONENT pllwrapper IS
+  COMPONENT pll IS
 	PORT
 	(
 		areset		: IN STD_LOGIC  := '0';
@@ -175,7 +175,7 @@ BEGIN  -- start of architecture --
       sda => sda_o,
       scl => SCL_o);
   
-  pll: pllwrapper
+  pll_inst: pll
     PORT MAP(
       areset => rst,
       inclk0 => clk, 
