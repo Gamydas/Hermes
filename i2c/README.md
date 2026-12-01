@@ -268,7 +268,7 @@ The following table is directly taken from the Quartus Synthesis Report (missing
 ### Timing Analysis
 The following tables have been taken directly from the Quartus Timing Analyzer which was run on the WM8731demo.sdc file. 
 
-![fmax_slow](../doc/i2c_fmax_slow85.png)
+![fmax_slow](../doc/i2c_FMAX_slow85.png)
 ![setup_slow](../doc/i2c_setup_slow85.png)
 ![hold_slow](../doc/i2c_hold_slow85.png)
 
