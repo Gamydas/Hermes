@@ -1,5 +1,5 @@
-# Hermes
- Hermes is a simple UART protocol implementation in VHDL. 
+# Hermes UART
+A simple UART protocol implementation in VHDL. 
 
 ## Definitions
 To make certain things easier to explain and keep terminology uniform I have prepared a list of not self explanatory words used in this documentation.
@@ -93,7 +93,7 @@ Realistically continuous transmission could look like this:
 
 
 ### Block Schematic
-![Tx BlockSchematic](doc/TxBlock.png)
+![Tx BlockSchematic](../doc/TxBlock.png)
 
 
 ## Architecture Receiver (Rx)
