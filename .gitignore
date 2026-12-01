@@ -2,6 +2,13 @@ quartus/db/
 quartus/incremental_db/
 quartus/output_files/
 quartus/simulation/
-quartus/TX.qws
+quartus/*.qws
 quartus/devkits/
 vunit_out/
+quartus/greybox_tmp/
+quartus/*.rpt
+quartus/*.smsg
+quartus/*.summary
+quartus/*.bak
+quartus/*.ppf
+quartus/*.cmp
