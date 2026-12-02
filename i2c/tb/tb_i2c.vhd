@@ -115,17 +115,16 @@ ARCHITECTURE tb OF tb_i2c IS
   SIGNAL clk             : STD_LOGIC                    := '0';
   SIGNAL rst             : STD_LOGIC                    := '1';
   SIGNAL m_busy          : STD_LOGIC                    := '0';
+  SIGNAL m_S             : STD_LOGIC                    := '0'; -- NOT Start as default
+  SIGNAL m_sr            : STD_LOGIC                    := '0';
   SIGNAL m_sl_nack       : STD_LOGIC                    := '0';
   SIGNAL m_addr          : STD_LOGIC_VECTOR(6 DOWNTO 0);
-  SIGNAL m_PnSr          : STD_LOGIC                    := '0'; -- stop as default
-  SIGNAL m_S             : STD_LOGIC                    := '0'; -- NOT Start as default
   SIGNAL m_w_amt         : STD_LOGIC_VECTOR(6 DOWNTO 0) := (OTHERS => '0');
   SIGNAL m_r_amt         : STD_LOGIC_VECTOR(6 DOWNTO 0) := (OTHERS => '0');
   SIGNAL m_data_i        : STD_LOGIC_VECTOR(7 DOWNTO 0);
   SIGNAL m_data_o        : STD_LOGIC_VECTOR(7 DOWNTO 0) := (OTHERS => '0');
   SIGNAL m_r_valid       : STD_LOGIC                    := '0'; -- NOT valid as defauklt
   SIGNAL m_data_load     : STD_LOGIC                    := '0'; -- NOT loaded as default
-  SIGNAL m_addr_cnt_load : STD_LOGIC                    := '0';
 
   -- Slave Interface
   SIGNAL sl_req      : STD_LOGIC                    := '0';
@@ -140,13 +139,6 @@ ARCHITECTURE tb OF tb_i2c IS
   SIGNAL SCL_in : STD_LOGIC;
 
   SIGNAL nack_flag : STD_LOGIC;
-
-  -- Timing Constraints
-  -- SIGNAL th_s : time := 0 ns;
-  -- SIGNAL tsu_sr :time := 0 ns;
-  -- SIGNAL tsu_p : time := 0 ns;
-  -- SIGNAL tbuf : time := 0 ns;
-
 
   -- Test Block for WM8731 Audichip
 
@@ -188,15 +180,14 @@ BEGIN  -- start of architecture --
       busy => m_busy,
       sl_nack => m_sl_nack,
       addr => m_addr,
-      PnSr => m_PnSr,
       S => m_S,
+      sr => m_sr,
       w_amt => m_w_amt,
       r_amt => m_r_amt,
       data_i => m_data_i,
       data_o => m_data_o,
       r_valid => m_r_valid,
       data_load => m_data_load,
-      addr_cnt_load => m_addr_cnt_load,
       SDA => SDA,
       SCL => SCL);
 
@@ -248,7 +239,6 @@ BEGIN  -- start of architecture --
     -- procedure to start an i2c write transaction
 
     PROCEDURE i2c_write (
-      CONSTANT PnSr: STD_LOGIC;
       CONSTANT Addr: STD_LOGIC_VECTOR(6 DOWNTO 0);
       CONSTANT w_amt: STD_LOGIC_VECTOR(6 DOWNTO 0);
       CONSTANT data: byte_array(3 DOWNTO 0);
@@ -256,40 +246,53 @@ BEGIN  -- start of architecture --
     ) IS
     BEGIN
 
-      m_pnsr <= PnSr;
       m_addr <= Addr;
       m_w_amt <= w_amt;
       m_w_bytes(3 DOWNTO 0) <= data;
       WAIT FOR 1 ps;
       -- pulse start
       start <= '1';
-      WAIT UNTIL rising_edge(clk);
-      WAIT FOR 1 ps;
+      WAIT UNTIL m_busy <= '1'; 
       start <= '0';
-      WAIT FOR 1 ps;
 
     END PROCEDURE i2c_write;
 
     -- procedure to start an i2c read transaction
 
     PROCEDURE i2c_read (
-      CONSTANT PnSr: STD_LOGIC;
       CONSTANT Addr: STD_LOGIC_VECTOR(6 DOWNTO 0);
       CONSTANT r_amt: STD_LOGIC_VECTOR(6 DOWNTO 0);
       SIGNAL start: OUT STD_LOGIC
     ) IS
     BEGIN
 
-      m_pnsr <= PnsR;
       m_addr <= Addr;
       m_r_amt <= r_amt;
       -- pulse start
       start <= '1';
-      WAIT UNTIL rising_edge(clk);
-      WAIT FOR 1 ps;
+      WAIT UNTIL m_busy = '1';
       start <= '0';
 
     END PROCEDURE i2c_read;
+
+    PROCEDURE i2c_write_read (
+      CONSTANT Addr: STD_LOGIC_VECTOR(6 DOWNTO 0);
+      CONSTANT w_amt: STD_LOGIC_VECTOR(6 DOWNTO 0);
+      CONSTANT r_amt: STD_LOGIC_VECTOR(6 DOWNTO 0);
+      CONSTANT data: byte_array(3 DOWNTO 0);
+      SIGNAL start: OUT STD_LOGIC
+    ) IS
+    BEGIN
+
+      m_addr <= Addr;
+      m_w_amt <= w_amt;
+      m_r_amt <= r_amt;
+      m_w_bytes(3 DOWNTO 0) <= data;
+      -- pulse start
+      start <= '1';
+      WAIT UNTIL m_busy = '1';
+      start <= '0';
+    END PROCEDURE i2c_write_read; 
 
     PROCEDURE test_addr (
       CONSTANT Addr: STD_LOGIC_VECTOR(6 DOWNTO 0);
@@ -297,16 +300,14 @@ BEGIN  -- start of architecture --
     ) IS
     BEGIN
 
-      m_pnsr <= '1';
       m_addr <= Addr;
       m_r_amt <= (OTHERS => '0');
       m_w_amt <= (OTHERS => '0');
       -- pulse start
       start <= '1';
-      WAIT UNTIL rising_edge(clk);
-      WAIT FOR 1 ps;
+      WAIT UNTIL m_busy <= '1'; 
       start <= '0';
-      WAIT FOR 1 ps;
+      
 
     END PROCEDURE test_addr;
 
@@ -314,7 +315,6 @@ BEGIN  -- start of architecture --
     PROCEDURE configure_WM8731 IS
     BEGIN
 
-      m_pnsr <= '1';
       m_addr <= sl_addr;
       m_w_amt <= std_logic_vector(to_unsigned(16, m_w_amt'LENGTH));
       m_w_bytes <= i2c_data;
@@ -384,7 +384,7 @@ BEGIN  -- start of architecture --
         info("TEST CASE: transmit_one_byte");
         info("--------------------------------------------------------------------------------");
         WAIT UNTIL rst = '0';
-        i2c_write('1', SL_ADDR, std_logic_vector(to_unsigned(1, m_w_amt'length)), (x"A1", x"FF", x"32", x"10"), m_S);
+        i2c_write(SL_ADDR, std_logic_vector(to_unsigned(1, m_w_amt'length)), (x"A1", x"FF", x"32", x"10"), m_S);
         wait_for_master;
         check_equal(sl_r_bytes(0), std_logic_vector'(x"10"), result("For slave read buffer"));
         check_equal(sl_r_idx, 1, "Bytes received by slave");
@@ -403,7 +403,7 @@ BEGIN  -- start of architecture --
         info("TEST CASE: transmit_multiple_bytes");
         info("--------------------------------------------------------------------------------");
         WAIT UNTIL rst = '0';
-        i2c_write('1', SL_ADDR, std_logic_vector(to_unsigned(4, m_w_amt'length)), (x"A1", x"FF", x"32", x"10"), m_S);
+        i2c_write(SL_ADDR, std_logic_vector(to_unsigned(4, m_w_amt'length)), (x"A1", x"FF", x"32", x"10"), m_S);
         wait_for_master;
         check_equal(sl_r_idx, 4, "Bytes received by slaved");
         check_equal(m_w_idx, 4, "data_load pulses");
@@ -425,7 +425,7 @@ BEGIN  -- start of architecture --
         info("TEST CASE: read_one_byte");
         info("--------------------------------------------------------------------------------");
         WAIT UNTIL rst = '0';
-        i2c_read('1', SL_ADDR, std_logic_vector(to_unsigned(1, m_r_amt'length)), m_S);
+        i2c_read(SL_ADDR, std_logic_vector(to_unsigned(1, m_r_amt'length)), m_S);
         wait_for_master;
         check_equal(m_r_bytes(0), std_logic_vector'(x"D4"), result("For master read buffer pos(0)"));
         check_equal(m_r_idx, 1, "r_valid pulses");
@@ -443,7 +443,7 @@ BEGIN  -- start of architecture --
         info("TEST CASE: read_multiple_bytes");
         info("--------------------------------------------------------------------------------");
         WAIT UNTIL rst = '0';
-        i2c_read('1', SL_ADDR, std_logic_vector(to_unsigned(4, m_r_amt'length)), m_S);
+        i2c_read(SL_ADDR, std_logic_vector(to_unsigned(4, m_r_amt'length)), m_S);
         wait_for_master;
         check_equal(m_r_bytes(0), std_logic_vector'(x"D4"), result("For master read buffer pos(0)"));
         check_equal(m_r_bytes(1), std_logic_vector'(x"C3"), result("For master read buffer pos(1)"));
@@ -467,41 +467,22 @@ BEGIN  -- start of architecture --
         info("TEST CASE: test_tbuf");
         info("--------------------------------------------------------------------------------");
         WAIT UNTIL rst = '0';
-        i2c_write('1', SL_ADDR, std_logic_vector(to_unsigned(4, m_w_amt'length)), (x"A1", x"FF", x"32", x"10"), m_S);
+        m_sr <= '0';
+        i2c_write(SL_ADDR, std_logic_vector(to_unsigned(4, m_w_amt'length)), (x"A1", x"FF", x"32", x"10"), m_S);
         wait_for_master;
         check_equal(sl_r_bytes(0), std_logic_vector'(x"10"), result("For slave read buffer pos(0)"));
         check_equal(sl_r_bytes(1), std_logic_vector'(x"32"),  result("For slave read buffer pos(1)"));
         check_equal(sl_r_bytes(2), std_logic_vector'(x"FF"), result("For slave read buffer pos(2)"));
         check_equal(sl_r_bytes(3), std_logic_vector'(x"A1"),  result("For slave read buffer pos(3)"));
         check(nack_flag = '0', "Expected no NACK");
-        i2c_read('1', SL_ADDR, std_logic_vector(to_unsigned(4, m_r_amt'length)), m_S);
+        m_w_amt <= (OTHERS => '0');
+        wait for 1 ps;
+        i2c_read(SL_ADDR, std_logic_vector(to_unsigned(4, m_r_amt'length)), m_S);
         wait_for_master;
         check_equal(m_r_bytes(0), std_logic_vector'(x"D4"), result("For master read buffer pos(0)"));
         check_equal(m_r_bytes(1), std_logic_vector'(x"C3"), result("For master read buffer pos(1)"));
         check_equal(m_r_bytes(2), std_logic_vector'(x"B2"), result("For master read buffer pos(2)"));
         check_equal(m_r_bytes(3), std_logic_vector'(x"A1"), result("For master read buffer pos(3)"));
-        info("===== TEST CASE FINISHED =====");
-   
-      ----------------------------------------------------------------------
-      -- TEST CASE DESCRIPTION:
-      -- Master sends one byte, triggers repeat start and then sends another byte
-      -- so the concurrent monitor can check the start setup time constraint
-      -- Expected Result:
-      -- tsu_sta is met as required by the i2c specifications
-      ----------------------------------------------------------------------
-      ELSIF run("test_tsu_sta") THEN
-        info("--------------------------------------------------------------------------------");
-        info("TEST CASE: test_tsu_sta");
-        info("--------------------------------------------------------------------------------");
-        WAIT UNTIL rst = '0';
-        i2c_write('0', SL_ADDR, std_logic_vector(to_unsigned(1, m_w_amt'length)), (x"94", x"FF", x"32", x"33"), m_S);
-        WAIT ON m_data_load;
-        WAIT ON m_addr_cnt_load;
-        i2c_write('1', SL_ADDR, std_logic_vector(to_unsigned(1, m_w_amt'length)), (x"A1", x"FF", x"22", x"F0"), m_S);
-        wait_for_master;
-        check_equal(sl_r_bytes(0), std_logic_vector'(x"33"), result("For slave read buffer pos(0)"));
-        check_equal(sl_r_bytes(1), std_logic_vector'(x"22"), result("For slave read buffer pos(0)"));
-        check(nack_flag = '0', "Expected no NACK");
         info("===== TEST CASE FINISHED =====");
 
       ----------------------------------------------------------------------
@@ -518,11 +499,10 @@ BEGIN  -- start of architecture --
         info("TEST CASE: test_write_sr_read");
         info("--------------------------------------------------------------------------------");
         WAIT UNTIL rst = '0';
-        i2c_write('0', SL_ADDR, std_logic_vector(to_unsigned(1, m_w_amt'length)), (x"94", x"FF", x"32", x"33"), m_S);
+        m_sr <= '1'; -- allow repeat starts
+        wait for 1 ps;
+        i2c_write_read(SL_ADDR, std_logic_vector(to_unsigned(1, m_w_amt'length)), std_logic_vector(to_unsigned(4, m_r_amt'length)), (x"94", x"FF", x"32", x"33"), m_S);
         WAIT ON m_data_load;
-        i2c_read('0', SL_ADDR, std_logic_vector(to_unsigned(4, m_r_amt'length)), m_S);
-        WAIT ON m_addr_cnt_load;
-        m_PnSr <= '1';
         wait_for_master;
         check_equal(sl_r_bytes(0), std_logic_vector'(x"33"), result("For slave read buffer pos(0)"));
         check_equal(m_r_bytes(0), std_logic_vector'(x"D4"), result("For master read buffer pos(0)"));

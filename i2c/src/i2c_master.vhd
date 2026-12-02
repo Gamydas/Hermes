@@ -13,8 +13,12 @@
 --                                                                        --
 --  VERSION    DATE        SIGN      CHANGE DESCRIPTION                   --
 --  ------- ----------  ----------   ------------------                   --
---  1.0     2026-11-11  Gamy   Initial version.
---                                                                        --
+--  1.0     2026-11-11  Gamy        Initial version.
+--  1.1     2026-12-02  Gamy        After using the master in a couple of designs
+--                                  some design flaws came apparent. 
+--                                  - Interface lost addr_cnt_load and PnSr and gained sr (further info in readme)
+--                                  - Counters only get loaded during start condition 
+--                                  
 
 
 ----------------------------------------------------------------------------
@@ -42,17 +46,16 @@ ENTITY i2c_master IS
     clk           : IN    STD_LOGIC;
     rst           : IN    STD_LOGIC;
     busy          : OUT   STD_LOGIC;                    -- Signals that a transaction is happening
+    S             : IN    STD_LOGIC;                    -- Stop/(not reapeat) and start signals for transitions
+    sr            : IN    STD_LOGIC;                    -- = '1' triggers repeat start when w_amt and r_amt > 0 (Write -> Sr -> Read)
     sl_nack       : OUT   STD_LOGIC;                    -- Signals slave not acknowleding transaction
     addr          : IN    STD_LOGIC_VECTOR(6 DOWNTO 0); -- addr gets loaded here, addr & rw makes address byte
-    PnSr          : IN    STD_LOGIC;
-    S             : IN    STD_LOGIC;                    -- Stop/(not reapeat) and start signals for transitions
     w_amt         : IN    STD_LOGIC_VECTOR(6 DOWNTO 0);
     r_amt         : IN    STD_LOGIC_VECTOR(6 DOWNTO 0); -- Amount of bytes that are written/read in this transaction
     data_i        : IN    STD_LOGIC_VECTOR(7 DOWNTO 0); -- data that is to be written
     data_o        : OUT   STD_LOGIC_VECTOR(7 DOWNTO 0); -- data that has been read
     r_valid       : OUT   STD_LOGIC;                    -- Signals read data is valid now
-    data_load     : OUT   STD_LOGIC;
-    addr_cnt_load : OUT   STD_LOGIC;                    -- Signals when and which information has been loaded
+    data_load     : OUT   STD_LOGIC;                    -- Signals byte on data_i has been loaded
     SDA           : INOUT STD_LOGIC;                    -- open drain data line
     SCL           : INOUT   STD_LOGIC);                 -- open drain, no clock stretching supported yet
 END ENTITY;
@@ -176,7 +179,7 @@ BEGIN  -- start of architecture --
   sda_i <= to_X01(SDA); -- to_X01 for simulation
 
   SCL <= '0' WHEN scl_o = '0' ELSE 'Z'; 
-  RnW <= '0' WHEN r_cnt = 0 ELSE '1';
+  RnW <= '0' WHEN w_cnt > 0 ELSE '1';
   data_o <= rdata;                                     -- rdata comes from a register, r_valid signals its good to read
 
 
@@ -206,7 +209,7 @@ BEGIN  -- start of architecture --
     IF (rst = '1') THEN
       w_cnt <= 0;
     ELSIF (clk = '1' AND clk'event) THEN
-      IF (load = '1' AND state /= write) THEN
+      IF (load = '1' AND state = start) THEN
         w_cnt <= to_integer(unsigned(w_amt));
       ELSIF (state = write AND ByC_done = '1') THEN
         w_cnt <= w_cnt - 1; -- this cant underflow during a write
@@ -220,7 +223,7 @@ BEGIN  -- start of architecture --
     IF (rst = '1') THEN
       r_cnt <= 0;
     ELSIF (clk = '1' AND clk'event) THEN
-      IF (load = '1' AND state /= read_ack AND state /= read_nack) THEN
+      IF (load = '1' AND state = start) THEN
         r_cnt <= to_integer(unsigned(r_amt));
       ELSIF ((state = read_ack OR state = read_nack) AND ByC_done = '1') THEN
         r_cnt <= r_cnt - 1;
@@ -234,22 +237,22 @@ BEGIN  -- start of architecture --
     IF (rst = '1') THEN
       wdata <= (OTHERS => '0');
       data_load <= '0';
-      addr_cnt_load <= '0';
       sl_nack <= '0';
     ELSIF (clk = '1' AND clk'event) THEN
       data_load <= '0';                        -- default assignments
-      addr_cnt_load <= '0';
       sl_nack <= '0';
+      -- Byte Controller has finished instruction, prepare next instruction
       IF (ByC_done = '1') THEN
         CASE state IS
 
           WHEN start =>
 
+            -- put together Read/write address of slave
             wdata <= addr & RnW;
-            addr_cnt_load <= '1'; -- signals both address and counter have been loaded
 
           WHEN address =>
 
+            -- address was written on bus, check ack and load data 
             IF (RnW = '0' AND slave_ack = ACK AND w_cnt > 0) THEN
               wdata <= data_i;
               data_load <= '1';
@@ -260,6 +263,7 @@ BEGIN  -- start of architecture --
 
           WHEN write =>
 
+            -- put new byte on bus as long as slave acks 
             IF (w_cnt > 1 AND slave_ack = ACK) THEN
               wdata <= data_i;
               data_load <= '1';
@@ -270,8 +274,8 @@ BEGIN  -- start of architecture --
 
           WHEN reap =>
 
+            -- put together Read/write address of slave
             wdata <= addr & RnW;
-            addr_cnt_load <= '1';
 
           WHEN OTHERS =>
 
@@ -282,7 +286,7 @@ BEGIN  -- start of architecture --
   END PROCESS;
 
 
-  in_net: PROCESS(state, S, ByC_done, slave_ack, r_cnt, w_cnt, PnSr)
+  in_net: PROCESS(state, S, ByC_done, slave_ack, r_cnt, w_cnt, sr)
   BEGIN
     next_state <= state; -- default assignment
     load <= '0';
@@ -299,28 +303,23 @@ BEGIN  -- start of architecture --
         IF (ByC_done = '1') THEN
           next_state <= address;
         END IF;
-        load <= '1';                      -- loads counters over the entire duration of start, sends load confirmation on transition to address
-
+        load <= '1';                      -- loads counters over the entire duration of start
       WHEN address =>
 
         IF (ByC_done = '1') THEN
           IF (slave_ack = NACK) THEN
-            IF (PnSr = '1') THEN
               next_state <= stop;
-            ELSE
-              next_state <= reap;
-            END IF;
           ELSE
-            IF (r_cnt = 0 AND w_cnt > 0) THEN
+            -- if byte sare to be written always chooses write 
+            IF (w_cnt > 0) THEN
               next_state <= write;
-            ELSIF (r_cnt = 1) THEN
+            -- can only transition to read when write counter is 0
+            ELSIF (r_cnt = 1 AND w_cnt = 0) THEN
               next_state <= read_nack;
-            ELSIF (r_cnt > 1) THEN
+            ELSIF (r_cnt > 1 AND w_cnt = 0) THEN
               next_state <= read_ack;
-            ELSIF (r_cnt = 0 AND w_cnt = 0 AND PnSr = '1') THEN
-              next_state <= stop;
-            ELSE
-              next_state <= reap;
+            ELSIF (r_cnt = 0 AND w_cnt = 0) THEN
+              next_state <= stop; 
             END IF;
           END IF;
         END IF;
@@ -329,19 +328,18 @@ BEGIN  -- start of architecture --
 
         IF (ByC_done = '1') THEN
           IF (slave_ack = NACK) THEN
-            IF (PnSr = '1') THEN
-              next_state <= stop;
-            ELSE
-              next_state <= reap;
-            END IF;
+            next_state <= stop;
           ELSE
+            -- last byte written 
             IF (w_cnt = 1) THEN
-              IF (PnSr = '1') THEN
-                next_state <= stop;
-              ELSE
+              -- if user set sr to 1 and requested a read -> Sr otherwise stop  
+              IF (r_cnt > 0 AND sr = '1') THEN
                 next_state <= reap;
+              ELSE
+                next_state <= stop;
               END IF;
             ELSE
+              -- not last byte yet
               next_state <= write;
             END IF;
           END IF;
@@ -350,11 +348,7 @@ BEGIN  -- start of architecture --
       WHEN read_nack =>
 
         IF (ByC_done = '1') THEN
-          IF (PnSr = '1') THEN
-            next_state <= stop;
-          ELSE
-            next_state <= reap;
-          END IF;
+          next_state <= stop;
         END IF;
 
       WHEN read_ack =>
@@ -378,7 +372,7 @@ BEGIN  -- start of architecture --
         IF (ByC_done = '1') THEN
           next_state <= address;
         END IF;
-        load <= '1'; -- loads counters over the entire duration of reap, sends load confirmation on transition to address
+
     END CASE;
   END PROCESS;
 
